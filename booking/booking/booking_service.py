@@ -64,6 +64,10 @@ def acquire_lease(spot_id, user_id, parking_lot_id, booking_date, start_time, en
     # Idempotency check first
     if reservation_id is not None:
         existing_lease = redis_client.get(lease_key)
+
+        if isinstance(existing_lease, bytes):
+            existing_lease = existing_lease.decode('utf-8')
+
         if existing_lease and existing_lease == reservation_id:
             print(f"Idempotent success - reservation {reservation_id} already exists")
             return reservation_id
