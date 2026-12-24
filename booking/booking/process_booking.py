@@ -7,6 +7,7 @@ from flask_socketio import emit
 
 from booking.booking import booking_service
 from booking.booking.booking_service import acquire_lease_safe
+from booking.booking.validation import InvalidBookingRequest, validate_booking_request
 from booking.emit_utils.emit import emit_to_relevant_rooms_about_booking
 from booking.pending_bookings.pending_bookings_db import store_pending_booking, delete_pending_booking
 from booking.redis.redis_utils import redis_hget, redis_hset, redis_safe_release_lease
@@ -23,6 +24,7 @@ def book_spot(data):
 
     try:
         current_app.logger.info(f"book_spot event received: {data}")
+        data = validate_booking_request(data)
 
         # Check Redis health
         redis_available = socketio.server.manager.redis_available
@@ -43,6 +45,8 @@ def book_spot(data):
             current_app.logger.info("Redis unavailable - using direct booking")
             return process_direct_booking(data, request.sid)
 
+    except InvalidBookingRequest as e:
+        emit('booking_failed', {'reason': str(e)}, room=request.sid)
     except Exception as e:
         current_app.logger.error(f"book_spot error: {str(e)}", exc_info=True)
         emit('booking_failed', {'reason': 'Booking failed'}, room=request.sid)
@@ -165,7 +169,6 @@ def process_direct_booking(data, sid):
         with db.session.begin_nested():
             conflict_count = Booking.query.filter(
                 Booking.spot_id == int(data.get('spotId')),
-                Booking.parking_lot_id == int(data.get('parkingLotId')),
                 Booking.bookingDate == booking_date,
                 Booking.startTime < end_time,
                 Booking.endTime > start_time
@@ -185,7 +188,6 @@ def process_direct_booking(data, sid):
             # Check for conflicting pending bookings
             conflicting_pending = PendingBooking.query.filter(
                 PendingBooking.spot_id == int(data.get('spotId')),
-                PendingBooking.parking_lot_id == int(data.get('parkingLotId')),
                 PendingBooking.booking_date == booking_date,
                 PendingBooking.start_time < end_time,
                 PendingBooking.end_time > start_time

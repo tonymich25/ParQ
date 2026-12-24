@@ -236,7 +236,6 @@ def _find_pending_conflict(reservation_id, spot, booking_data):
     start_time, end_time = _parse_times(booking_data)
     conflict = PendingBooking.query.filter(
         PendingBooking.spot_id == spot.id,
-        PendingBooking.parking_lot_id == int(booking_data['parking_lot_id']),
         PendingBooking.booking_date == booking_data['booking_date'],
         PendingBooking.start_time < end_time,
         PendingBooking.end_time > start_time,
@@ -249,7 +248,6 @@ def _has_booking_conflict(spot, booking_data):
     start_time, end_time = _parse_times(booking_data)
     return Booking.query.filter(
         Booking.spot_id == spot.id,
-        Booking.parking_lot_id == int(booking_data['parking_lot_id']),
         Booking.bookingDate == booking_data['booking_date'],
         Booking.startTime < end_time,
         Booking.endTime > start_time
@@ -266,7 +264,7 @@ def create_booking_from_data(spot, user_id, booking_data, stripe_session_id):
 
     return Booking(
         userid=int(user_id),
-        parking_lot_id=int(booking_data['parking_lot_id']),
+        parking_lot_id=spot.parkingLotId,
         spot_id=spot.id,
         bookingDate=datetime.strptime(booking_data['booking_date'], '%Y-%m-%d').date(),
         startTime=start_time,
