@@ -25,6 +25,10 @@ def payment_success():
         session = stripe.checkout.Session.retrieve(session_id)
         current_app.logger.info(f"Stripe session retrieved: {session.id}, status: {session.payment_status}")
 
+        if session.payment_status != 'paid':
+            flash("Payment not completed. Please try again.", "error")
+            return redirect(url_for('booking_bp.booking_form'))
+
         # Extract metadata
         reservation_id = session.metadata.get('reservation_id')
         spot_id = session.metadata.get('spot_id')
