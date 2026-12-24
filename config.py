@@ -164,11 +164,14 @@ class Booking(db.Model, UserMixin):
     startTime = db.Column(db.Time, nullable=False)
     endTime = db.Column(db.Time, nullable=False)
     amount = db.Column(db.Float, nullable=False)
+    # One paid checkout can create at most one booking.
+    stripe_session_id = db.Column(db.String(255), unique=True, nullable=True)
     parking_spot = db.relationship('ParkingSpot', back_populates='bookings')
     parking_lot = db.relationship('ParkingLot')  # New relationship
 
 
-    def __init__(self, userid, parking_lot_id, spot_id, bookingDate, startTime, endTime, amount):
+    def __init__(self, userid, parking_lot_id, spot_id, bookingDate, startTime, endTime, amount,
+                 stripe_session_id=None):
         self.userid = userid
         self.parking_lot_id = parking_lot_id
         self.spot_id = spot_id
@@ -176,6 +179,7 @@ class Booking(db.Model, UserMixin):
         self.startTime = startTime
         self.endTime = endTime
         self.amount = amount
+        self.stripe_session_id = stripe_session_id
 
 
 class City(db.Model, UserMixin):

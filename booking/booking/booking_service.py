@@ -3,8 +3,8 @@ import redis
 from sqlalchemy import select
 from flask import current_app
 from datetime import datetime
-from config import redis_client, db, ParkingSpot, Booking, socketio
-from booking.redis.redis_utils import redis_renew_lease, redis_delete_lease, redis_acquire_lease
+from config import redis_client, db, ParkingSpot, Booking, PendingBooking, socketio
+from booking.redis.redis_utils import redis_delete_lease, redis_acquire_lease
 from booking.booking.idempotency import check_idempotency, store_idempotency_result
 from zoneinfo import ZoneInfo
 from booking.utils import calculate_price
@@ -114,158 +114,158 @@ def acquire_lease(spot_id, user_id, parking_lot_id, booking_date, start_time, en
     return reservation_id
 
 
-def confirm_booking(reservation_id, spot_id, user_id, booking_data, idempotency_key=None):
-    current_app.logger.info(
-        f"confirm_booking called - reservation: {reservation_id}, spot: {spot_id}, user: {user_id}")
+def confirm_booking(stripe_session_id, reservation_id, spot_id, user_id, booking_data, direct=False):
+    """Turn a paid Stripe session into a booking, at most once.
 
-    if idempotency_key:
-        try:
-            current_app.logger.info(f"checking idempotency key: {idempotency_key}")
-            cached_response, is_cached = check_idempotency(idempotency_key)
-            if is_cached:
-                current_app.logger.info(f"Idempotent response found: {cached_response}")
-                return cached_response, 200
-        except Exception as e:
-            current_app.logger.error(f"Idempotency check failed: {str(e)}")
-            idempotency_key = None
-
-    lease_key = f"spot_lease:{spot_id}_{booking_data['booking_date']}"
-
-    current_app.logger.info(f"Validating existing lease: {lease_key}")
-    current_lease = redis_client.get(lease_key)
-
-    if current_lease is None:
-        current_app.logger.error(f"Lease not found or expired: {lease_key}")
-        result = {"status": "error", "message": "Lease expired or not found"}
-        if idempotency_key:
-            store_idempotency_result(idempotency_key, result)
-        return result, 409
-
-    if isinstance(current_lease, bytes):
-        current_lease = current_lease.decode('utf-8')
-
-    current_app.logger.info(f"Lease validation - current: {current_lease}, expected: {reservation_id}")
-
-    if current_lease != reservation_id:
-        current_app.logger.error(f"ease validation failed - mismatch")
-        result = {"status": "error", "message": "Lease validation failed - spot taken by another user"}
-        if idempotency_key:
-            store_idempotency_result(idempotency_key, result)
-        return result, 409
-
-    current_app.logger.info(f"Lease validation successful for reservation: {reservation_id}")
-
+    Returns (result, 200) if the booking exists, including when an earlier call created it.
+    Any other status means this session has no booking and never will, so it can be refunded.
+    """
     try:
-        with db.session.begin_nested():
-            current_app.logger.info(f"Acquiring database lock for spot: {spot_id}")
-            spot = db.session.execute(
-                select(ParkingSpot)
-                .where(ParkingSpot.id == spot_id)
-                .with_for_update()
-            ).scalar_one()
-            current_app.logger.info(f"Database lock acquired for spot: {spot_id}")
+        # Read Redis before locking. A Redis call can switch to another greenlet, and if that one
+        # waits for the same database lock, the whole eventlet worker hangs.
+        lease_problem = None if direct else _find_lease_problem(reservation_id, spot_id, user_id, booking_data)
 
-            current_lease_after_lock = redis_client.get(lease_key)
-            if current_lease_after_lock and isinstance(current_lease_after_lock, bytes):
-                current_lease_after_lock = current_lease_after_lock.decode('utf-8')
+        # Every call for this spot waits here, so a repeated call sees the first one's outcome.
+        spot = _lock_spot(spot_id)
 
-            current_app.logger.info(
-                f"Lease consistency check after lock - key: {lease_key}, current: {current_lease_after_lock}, expected: {reservation_id}")
+        outcome = _find_outcome(stripe_session_id)
+        if outcome:
+            db.session.rollback()
+            return outcome
 
-            if not current_lease_after_lock or current_lease_after_lock != reservation_id:
-                current_app.logger.warning(f"Lease lost after acquiring lock, attempting to renew...")
-                success = redis_renew_lease(redis_client, lease_key, reservation_id, 240)
-                if not success:
-                    current_app.logger.error(f"Lease lost and could not be renewed")
-                    result = {"status": "error", "message": "Lease lost and could not be renewed"}
-                    if idempotency_key:
-                        store_idempotency_result(idempotency_key, result)
-                    return result, 409
-                else:
-                    current_app.logger.info("Lease successfully renewed")
+        problem = lease_problem
+        if direct:
+            problem = _find_pending_conflict(reservation_id, spot, booking_data)
+        if not problem and _has_booking_conflict(spot, booking_data):
+            problem = "Spot no longer available"
 
-            current_app.logger.info(f"Validating lease metadata: {reservation_id}")
-            lease_data = redis_client.hgetall(f"lease_data:{reservation_id}")
-            if not lease_data:
-                current_app.logger.error(f"Lease metadata not found: {reservation_id}")
-                result = {"status": "error", "message": "Lease metadata not found"}
-                if idempotency_key:
-                    store_idempotency_result(idempotency_key, result)
-                return result, 409
+        if problem:
+            result = {"status": "error", "message": problem}
+            store_idempotency_result(_idempotency_key(stripe_session_id), result)
+            db.session.commit()
+            current_app.logger.error(f"Booking for reservation {reservation_id} refused: {problem}")
+            return result, 409
 
-            lease_user_id = lease_data.get(b'user_id', b'').decode() if b'user_id' in lease_data else lease_data.get(
-                'user_id', '')
-            lease_spot_id = lease_data.get(b'spot_id', b'').decode() if b'spot_id' in lease_data else lease_data.get(
-                'spot_id', '')
-
-            current_app.logger.info(
-                f"Lease metadata validation - user: {lease_user_id} vs {user_id}, spot: {lease_spot_id} vs {spot_id}")
-
-            # Validate lease ownership
-            if (lease_user_id != str(user_id) or lease_spot_id != str(spot_id)):
-                current_app.logger.error(f"Lease metadata validation failed - mismatch")
-                result = {"status": "error", "message": "Lease metadata validation failed"}
-                if idempotency_key:
-                    store_idempotency_result(idempotency_key, result)
-                return result, 409
-
-            start_time = datetime.strptime(booking_data['start_time'], '%H:%M').time()
-            end_time = datetime.strptime(booking_data['end_time'], '%H:%M').time()
-
-            current_app.logger.info(f"Checking spot availability for {spot_id} at {start_time}-{end_time}")
-
-            # Check database conflicts while holding the lock
-            conflict_count = Booking.query.filter(
-                Booking.spot_id == spot.id,
-                Booking.parking_lot_id == booking_data['parking_lot_id'],
-                Booking.bookingDate == booking_data['booking_date'],
-                Booking.startTime < end_time,
-                Booking.endTime > start_time
-            ).count()
-
-            current_app.logger.info(f"Atomic availability check - conflicts: {conflict_count}")
-
-            if conflict_count > 0:
-                current_app.logger.error(f"Spot no longer available: {spot_id} (conflicts: {conflict_count})")
-                result = {"status": "error", "message": "Spot no longer available"}
-                if idempotency_key:
-                    store_idempotency_result(idempotency_key, result)
-                return result, 409
-
-            # Create booking
-            current_app.logger.info("Creating booking record")
-            booking = create_booking_from_data(spot, user_id, booking_data)
-            db.session.add(booking)
-
-        # Clean up Redis lease after successful booking
-        current_app.logger.info(f"Cleaning up lease after successful booking: {reservation_id}")
-        lease_key = f"spot_lease:{spot_id}_{booking_data['booking_date']}"
-        redis_delete_lease(redis_client, lease_key, reservation_id)
-        redis_client.delete(f"lease_data:{reservation_id}")
-
+        booking = create_booking_from_data(spot, user_id, booking_data, stripe_session_id)
+        db.session.add(booking)
+        db.session.flush()
         result = {"status": "success", "booking_id": booking.id}
-        current_app.logger.info(f"🎉 Booking confirmed successfully! ID: {booking.id}")
-
-        if idempotency_key:
-            store_idempotency_result(idempotency_key, result)
-
-        return result, 200
+        store_idempotency_result(_idempotency_key(stripe_session_id), result)
+        db.session.commit()
 
     except Exception as e:
         db.session.rollback()
         current_app.logger.error(f"Booking confirmation failed: {str(e)}", exc_info=True)
-        result = {"status": "error", "message": "Internal server error"}
-        if idempotency_key:
-            store_idempotency_result(idempotency_key, result)
-        return result, 500
+        return _record_failure(stripe_session_id, spot_id)
+
+    current_app.logger.info(f"Booking confirmed: {result['booking_id']}")
+
+    if not direct:
+        # The booking is saved, so a cleanup error must not be reported as a failure.
+        try:
+            lease_key = f"spot_lease:{spot_id}_{booking_data['booking_date']}"
+            redis_delete_lease(redis_client, lease_key, reservation_id)
+            redis_client.delete(f"lease_data:{reservation_id}")
+        except redis.RedisError as e:
+            current_app.logger.warning(f"Lease cleanup failed: {str(e)}")
+
+    return result, 200
 
 
-def create_booking_from_data(spot, user_id, booking_data):
-    start_time = datetime.strptime(booking_data['start_time'], '%H:%M').time()
-    end_time = datetime.strptime(booking_data['end_time'], '%H:%M').time()
+def _idempotency_key(stripe_session_id):
+    return f"stripe_{stripe_session_id}"
+
+
+def _lock_spot(spot_id):
+    return db.session.execute(
+        select(ParkingSpot)
+        .where(ParkingSpot.id == int(spot_id))
+        .with_for_update()
+    ).scalar_one()
+
+
+def _find_outcome(stripe_session_id):
+    """Return the saved outcome for this session, or None if it has not been processed."""
+    booking = Booking.query.filter_by(stripe_session_id=stripe_session_id).first()
+    if booking:
+        return {"status": "success", "booking_id": booking.id}, 200
+
+    result, found = check_idempotency(_idempotency_key(stripe_session_id))
+    if found:
+        return result, 200 if result.get("status") == "success" else 409
+    return None
+
+
+def _record_failure(stripe_session_id, spot_id):
+    """Save the failure before a refund, so the same session cannot create a booking later.
+
+    If this raises, nothing was saved and the caller must not refund.
+    """
+    _lock_spot(spot_id)
+    outcome = _find_outcome(stripe_session_id)
+    if outcome:
+        db.session.rollback()
+        return outcome
+
+    result = {"status": "error", "message": "Internal server error"}
+    store_idempotency_result(_idempotency_key(stripe_session_id), result)
+    db.session.commit()
+    return result, 500
+
+
+def _find_lease_problem(reservation_id, spot_id, user_id, booking_data):
+    lease = redis_client.get(f"spot_lease:{spot_id}_{booking_data['booking_date']}")
+    if lease is None:
+        return "Lease expired or not found"
+    if _to_text(lease) != reservation_id:
+        return "Lease validation failed - spot taken by another user"
+
+    lease_data = {_to_text(k): _to_text(v) for k, v in redis_client.hgetall(f"lease_data:{reservation_id}").items()}
+    if not lease_data:
+        return "Lease metadata not found"
+    if lease_data.get('user_id') != str(user_id) or lease_data.get('spot_id') != str(spot_id):
+        return "Lease metadata validation failed"
+    return None
+
+
+def _to_text(value):
+    return value.decode('utf-8') if isinstance(value, bytes) else value
+
+
+def _find_pending_conflict(reservation_id, spot, booking_data):
+    start_time, end_time = _parse_times(booking_data)
+    conflict = PendingBooking.query.filter(
+        PendingBooking.spot_id == spot.id,
+        PendingBooking.parking_lot_id == int(booking_data['parking_lot_id']),
+        PendingBooking.booking_date == booking_data['booking_date'],
+        PendingBooking.start_time < end_time,
+        PendingBooking.end_time > start_time,
+        PendingBooking.reservation_id != reservation_id
+    ).first()
+    return "Spot reserved by someone else" if conflict else None
+
+
+def _has_booking_conflict(spot, booking_data):
+    start_time, end_time = _parse_times(booking_data)
+    return Booking.query.filter(
+        Booking.spot_id == spot.id,
+        Booking.parking_lot_id == int(booking_data['parking_lot_id']),
+        Booking.bookingDate == booking_data['booking_date'],
+        Booking.startTime < end_time,
+        Booking.endTime > start_time
+    ).count() > 0
+
+
+def _parse_times(booking_data):
+    return (datetime.strptime(booking_data['start_time'], '%H:%M').time(),
+            datetime.strptime(booking_data['end_time'], '%H:%M').time())
+
+
+def create_booking_from_data(spot, user_id, booking_data, stripe_session_id):
+    start_time, end_time = _parse_times(booking_data)
 
     return Booking(
-        userid=user_id,
+        userid=int(user_id),
         parking_lot_id=int(booking_data['parking_lot_id']),
         spot_id=spot.id,
         bookingDate=datetime.strptime(booking_data['booking_date'], '%Y-%m-%d').date(),
@@ -275,5 +275,6 @@ def create_booking_from_data(spot, user_id, booking_data):
             start_time,
             end_time,
             spot.pricePerHour
-        )
+        ),
+        stripe_session_id=stripe_session_id
     )
