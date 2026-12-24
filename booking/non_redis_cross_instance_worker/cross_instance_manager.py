@@ -70,7 +70,7 @@ class CrossInstanceManager:
                 logger.warning(f"Spot not found: {booking.spot_id}")
                 return
 
-            from booking.utils import emit_to_relevant_rooms_about_booking
+            from booking.emit_utils.emit import emit_to_relevant_rooms_about_booking
 
             emit_to_relevant_rooms_about_booking(
                 spot,

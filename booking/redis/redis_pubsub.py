@@ -2,7 +2,7 @@ import threading
 import redis
 from flask import current_app
 from config import redis_client
-from booking.utils import emit_to_relevant_rooms_about_booking
+from booking.emit_utils.emit import emit_to_relevant_rooms_about_booking
 from config import ParkingSpot, app
 
 
