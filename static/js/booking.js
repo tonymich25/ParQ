@@ -1,13 +1,14 @@
-mapboxgl.accessToken = "pk.eyJ1IjoiYWJjZDEyMzQtLSIsImEiOiJjbWNiMGVkdGswODMyMmpzYWVxeXd0OHF2In0.U95wJcVAPpjsoQiRvnXe4Q";
-const map = new mapboxgl.Map({
+const mapToken = document.getElementById("map").dataset.token;
+const map = mapToken ? new mapboxgl.Map({
+    accessToken: mapToken,
     container: "map",
     style: "mapbox://styles/mapbox/streets-v11",
     center: [33.4299, 35.1264],
     zoom: 7
-});
+}) : null;
 
-map.addControl(new mapboxgl.NavigationControl());
-map.addControl(new mapboxgl.GeolocateControl({
+map?.addControl(new mapboxgl.NavigationControl());
+map?.addControl(new mapboxgl.GeolocateControl({
     positionOptions: {
         enableHighAccuracy: true
     },
@@ -77,7 +78,7 @@ document.addEventListener("DOMContentLoaded", function () {
     endMinuteSelect.addEventListener('change', onTimeChange);
 
 
-    map.on("load", function () {
+    map?.on("load", function () {
         addCityMarkers();
     });
 });
@@ -101,7 +102,7 @@ function addCityMarkers() {
     for (let i = 0; i < cityOptions.length; i++) {
         const cityName = cityOptions[i].text;
         if (!cityName || cityName === "Select a city") continue;
-        fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(`${cityName}, Cyprus`)}.json?access_token=${mapboxgl.accessToken}`)
+        fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(`${cityName}, Cyprus`)}.json?access_token=${mapToken}`)
             .then(response => response.json())
             .then(data => {
                 if (data.features && data.features.length > 0) {
@@ -214,9 +215,10 @@ function cityChanged(selectElement) {
                 const option = document.createElement("option");
                 option.value = lot.id;
                 option.textContent = lot.name;
+                parkingLotSelect.appendChild(option);
+                if (!map || lot.lat == null || lot.long == null) return;
                 option.dataset.lat = lot.lat;
                 option.dataset.long = lot.long;
-                parkingLotSelect.appendChild(option);
                 const marker = new mapboxgl.Marker({color: "#4361ee"})
                     .setLngLat([lot.lat, lot.long])
                     .setPopup(new mapboxgl.Popup().setHTML(`<h6>${lot.name}</h6><p>${lot.address || "No address"}</p>`))
@@ -240,7 +242,7 @@ function parkingLotSelected() {
     document.getElementById("submit-button").disabled = true;
     document.getElementById("summary-location").textContent = parkingLotName;
 
-    if (!isNaN(parkingLotLong) && !isNaN(parkingLotLat)) {
+    if (map && !isNaN(parkingLotLong) && !isNaN(parkingLotLat)) {
         map.flyTo({
             center: [parkingLotLat, parkingLotLong],
             zoom: 17
@@ -520,9 +522,9 @@ function updateSpotSummary() {
 }
 
 function zoomToCity(cityName) {
-    if (!cityName) return;
+    if (!map || !cityName) return;
 
-    fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(`${cityName}, Cyprus`)}.json?access_token=${mapboxgl.accessToken}`)
+    fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(`${cityName}, Cyprus`)}.json?access_token=${mapToken}`)
         .then(response => response.json())
         .then(data => {
             if (data.features && data.features.length > 0) {

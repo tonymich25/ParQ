@@ -27,6 +27,9 @@ secrets_response = client.secrets.list_secrets(
 )
 secrets = {secret.secretKey: secret.secretValue for secret in secrets_response.secrets}
 
+mapbox_token = os.environ.get('MAPBOX_PUBLIC_TOKEN') or secrets.get('MAPBOX_PUBLIC_TOKEN', '')
+app.config['MAPBOX_PUBLIC_TOKEN'] = mapbox_token if mapbox_token.startswith('pk.') else ''
+
 # SECRET KEY FOR FLASK FORMS
 app.config['SECRET_KEY'] = secrets['SECRET_KEY']
 app.config['RECAPTCHA_PRIVATE_KEY'] = secrets['RECAPTCHA_PRIVATE_KEY']
@@ -186,8 +189,9 @@ class ParkingLot(db.Model, UserMixin):
     id = db.Column(db.Integer, primary_key=True)
     city_id = db.Column(db.Integer, db.ForeignKey('cities.id'))
     name = db.Column(db.String(100), nullable=False)
-    lat = db.Column(db.Float(precision=53), nullable=False)
-    long = db.Column(db.Float(precision=53), nullable=False)
+    # Legacy lots can be booked before their map coordinates are supplied.
+    lat = db.Column(db.Float(precision=53))
+    long = db.Column(db.Float(precision=53))
     address = db.Column(db.String(100), nullable=False)
     image_filename = db.Column(db.String(100), nullable=True)
     spots = db.relationship('ParkingSpot', backref='parking_lot', lazy=True, cascade="all, delete-orphan")

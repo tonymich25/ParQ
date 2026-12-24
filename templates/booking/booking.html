@@ -59,7 +59,10 @@
 
                     <div class="mb-4">
                         <h5 class="section-title"><i class="bi bi-map"></i>Parking Location Map</h5>
-                        <div id="map" class="rounded-3"></div>
+                        <div id="map" class="rounded-3" data-token="{{ config.MAPBOX_PUBLIC_TOKEN }}"></div>
+                        {% if not config.MAPBOX_PUBLIC_TOKEN %}
+                        <small class="text-muted">Map unavailable. Select a parking lot from the list.</small>
+                        {% endif %}
                         <div class="text-muted mt-2"><small>Select a city to view available parking locations</small>
                         </div>
                     </div>
