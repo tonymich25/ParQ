@@ -17,6 +17,10 @@ from config import ParkingSpot, redis_client, db, Booking, PendingBooking, socke
 
 @socketio.on('book_spot')
 def book_spot(data):
+    if not current_user.is_authenticated:
+        emit('booking_failed', {'reason': 'Please log in to book a spot.'})
+        return
+
     try:
         current_app.logger.info(f"book_spot event received: {data}")
 
