@@ -4,7 +4,6 @@ from booking.booking.booking_service import confirm_booking
 from booking.emit_utils.emit import emit_to_relevant_rooms_about_booking
 from booking.pending_bookings.pending_bookings_db import delete_pending_booking
 from booking.socket.socket_con_management import disconnect_user
-from booking.utils import generate_qr_code
 from booking.routes.views import booking_bp
 from config import ParkingSpot, Booking, db
 
@@ -70,8 +69,6 @@ def finish_payment(session_id):
             current_app.logger.warning(f"Booking not found in database: {result['booking_id']}")
             flash("Booking completed but details not found.", "warning")
             return redirect(url_for('dashboard.dashboard'))
-
-        generate_qr_code(booking.id)
 
         if direct:
             emit_to_relevant_rooms_about_booking(spot, metadata['booking_date'], False, False)

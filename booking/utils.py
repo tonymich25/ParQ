@@ -1,3 +1,4 @@
+import io
 import qrcode
 from datetime import datetime
 from cryptography.fernet import Fernet
@@ -25,10 +26,13 @@ def calculate_price(startTime, endTime, spotPricePerHour):
     return max(price_cents, 50)
 
 
-def generate_qr_code(new_booking_id):
+def generate_qr_code(booking_id):
+    """Return the entry QR code as an in-memory PNG. It is never saved, so it has no public URL."""
     key = secrets["FERNET_KEY"]
     cipher = Fernet(key.encode())
-    encrypted = cipher.encrypt(str(new_booking_id).encode()).decode()
+    encrypted = cipher.encrypt(str(booking_id).encode()).decode()
 
-    img = qrcode.make(encrypted)
-    img.save(f"static/qr_codes/{new_booking_id}.png")
+    image = io.BytesIO()
+    qrcode.make(encrypted).save(image, "PNG")
+    image.seek(0)
+    return image

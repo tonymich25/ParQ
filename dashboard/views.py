@@ -1,7 +1,8 @@
 from datetime import date
-from flask import render_template, Blueprint, send_from_directory, current_app
+from flask import render_template, Blueprint, send_file
 from flask_login import login_required, current_user
 
+from booking.utils import generate_qr_code
 from config import Booking
 
 dashboard_bp = Blueprint('dashboard', __name__, template_folder='dashboard')
@@ -22,4 +23,9 @@ def dashboard():
 @dashboard_bp.route('/qr/<int:booking_id>')
 @login_required
 def show_qr(booking_id):
-    return send_from_directory('static/qr_codes', f'{booking_id}.png')
+    # 404 for someone else's booking, so the reply does not reveal which bookings exist.
+    booking = Booking.query.filter_by(id=booking_id, userid=current_user.id).first_or_404()
+
+    response = send_file(generate_qr_code(booking.id), mimetype='image/png')
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
