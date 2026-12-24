@@ -1,5 +1,5 @@
 import stripe
-import datetime
+from datetime import datetime
 from flask import request, current_app, flash, redirect, url_for
 from booking.booking.booking_service import confirm_booking
 from booking.emit_utils.emit import emit_to_relevant_rooms_about_booking

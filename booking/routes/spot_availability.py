@@ -1,5 +1,5 @@
 import redis
-import datetime
+from datetime import datetime
 from flask import request, current_app, jsonify
 from booking.routes.views import booking_bp
 from config import app, socketio, redis_client, ParkingLot, Booking, PendingBooking
