@@ -309,6 +309,10 @@ admin.add_view(UserView(User, db.session))
 from accounts.views import accounts_bp, passwordHasher
 from dashboard.views import dashboard_bp
 from booking.routes.views import booking_bp
+# Load the decorated views and socket events before registering the blueprint.
+from booking.routes import payments, spot_availability
+from booking.booking import process_booking
+from booking.socket import socket_con_management
 
 app.register_blueprint(accounts_bp)
 app.register_blueprint(dashboard_bp)
