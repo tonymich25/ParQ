@@ -1,0 +1,16 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local databases
+instance/
+*.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Editor
+.idea/
