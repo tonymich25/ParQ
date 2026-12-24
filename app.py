@@ -1,6 +1,5 @@
 import errors
 from config import app
-from flask import render_template
 
 # Registering errors
 app.register_error_handler(400, errors.bad_request)
@@ -13,8 +12,3 @@ app.register_error_handler(500, errors.internal_server_error)
 app.register_error_handler(502, errors.bad_gateway)
 app.register_error_handler(503, errors.service_unavailable)
 app.register_error_handler(504, errors.gateway_timeout)
-
-
-@app.route('/')
-def index():
-    return render_template('index.html')
